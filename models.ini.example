@@ -1,0 +1,9 @@
+[gemma4-small]
+model = ./gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf
+ctx-size = 128000
+ngl = 99
+
+[qwen3.8-small]
+model = ./Qwen3.8-27B-UD-Q4_K_M.gguf
+ctx-size = 128000
+ngl = 99
