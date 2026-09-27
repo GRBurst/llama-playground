@@ -19,9 +19,9 @@ serve:
 fetch-gemma:
   hf download unsloth/gemma-4-E2B-it-qat-GGUF \
     --include "*Q4_K_XL*" \
-    --local-dir .
+    --local-dir .models
 
 fetch-qwen38:
   hf download unsloth/Qwen3.8-27B-GGUF \
-    --include "*Q4_K_M*" \
-    --local-dir .
+    --include "*UD-Q4_K_XL*" \
+    --local-dir .models
