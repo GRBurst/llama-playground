@@ -27,17 +27,22 @@ fetch-gemma:
     --include "*Q4_K_XL*" \
     --local-dir .models
 
-fetch-qwen38-q4s:
-  hf download unsloth/Qwen3.8-27B-GGUF \
-    --include "*UD-Q4_K_S*" \
+fetch-qwen4-iq4xs:
+  hf download unsloth/Qwen4-35B-A3B-GGUF \
+    --include "*UD-IQ4_XS/*" \
     --local-dir .models
 
-fetch-qwen38-q4xl:
-  hf download unsloth/Qwen3.8-27B-GGUF \
-    --include "*UD-Q4_K_XL*" \
+fetch-qwen4-q4xl:
+  hf download unsloth/Qwen4-35B-A3B-GGUF \
+    --include "UD-Q4_K_XL/*" \
     --local-dir .models
 
-fetch-qwen38-q5m:
-  hf download unsloth/Qwen3.8-27B-GGUF \
-    --include "*UD-Q5_K_M*" \
+fetch-qwen4-mmproj:
+  hf download unsloth/Qwen4-35B-A3B-GGUF \
+    --include "mmproj-BF16.gguf" \
+    --local-dir .models
+
+fetch-qwen4:
+  hf download unsloth/Qwen4-35B-A3B-GGUF \
+    --include "UD-IQ4_XS/*" "UD-Q4_K_XL/*" "mmproj-BF16.gguf" \
     --local-dir .models
