@@ -3,19 +3,53 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    llama-cpp-src = {
+      url = "github:ggml-org/llama.cpp";
+      flake = false;
+    };
   };
 
-  outputs = {nixpkgs, ...}: let
+  outputs = {
+    nixpkgs,
+    llama-cpp-src,
+    ...
+  }: let
     system = "x86_64-linux";
     pkgs = import nixpkgs {
       inherit system;
       config.allowUnfree = true;
+      config.cudaSupport = true;
     };
+    llama-cpp-cuda =
+      (pkgs.llama-cpp.override {
+        cudaSupport = true;
+      }).overrideAttrs (old: let
+        revShort = builtins.substring 0 7 (llama-cpp-src.rev or "unknown");
+        buildNum = builtins.substring 0 8 (llama-cpp-src.lastModifiedDate or "0");
+        baseFlags = builtins.filter (
+          f:
+            !(pkgs.lib.hasPrefix "-DLLAMA_BUILD_NUMBER" f
+              || pkgs.lib.hasPrefix "-DLLAMA_BUILD_COMMIT" f)
+        ) (old.cmakeFlags or []);
+      in {
+        version = "1.1.1-${revShort}";
+        src = llama-cpp-src;
+        npmDepsHash = "sha256-DTRhawes52okfj8z8F5fhrU7KeAOUoxyAcb1xaaRyiw=";
+        # npmDeps = old.npmDeps.overrideAttrs {
+        #   outputHash = "sha256-DTRhawes52okfj8z8F5fhrU7KeAOUoxyAcb1xaaRyiw=";
+        # };
+        cmakeFlags =
+          baseFlags
+          ++ [
+            (pkgs.lib.cmakeFeature "LLAMA_BUILD_NUMBER" buildNum)
+            (pkgs.lib.cmakeFeature "LLAMA_BUILD_COMMIT" revShort)
+          ];
+      });
     moe-cache-tune =
       pkgs.writers.writePython3Bin "moe-cache-tune" {
         flakeIgnore = ["E501" "E265"];
       } (
-        builtins.readFile "${pkgs.llama-cpp-cuda.src}/scripts/moe-cache-tune.py"
+        builtins.readFile "${llama-cpp-cuda.src}/scripts/moe-cache-tune.py"
       );
 
     # 3. Tiny helper that expands any [profile] from models.ini into CLI flags for moe-cache-tune
@@ -47,40 +81,27 @@
         if "model" not in merged:
             sys.exit(f"Error: [{profile}] has no 'model =' key")
 
-        # Verify profile actually offloads MoE experts before running 6-pass tuner
         ot = merged.get("override-tensor", "")
-        has_moe_offload = (
-            "ffn_" in ot
-            or "cpu-moe" in merged
-            or "n-cpu-moe" in merged
-        )
-        if not has_moe_offload:
+        if not ("ffn_" in ot or "cpu-moe" in merged or "n-cpu-moe" in merged):
             sys.exit(
                 f"Error: [{profile}] keeps 100% of MoE experts in VRAM. "
-                "Only run `just tune` on an expert-offloaded profile like 'qwen4-sdlc-deep'."
+                "Only run `just tune` on an expert-offloaded profile like 'qwen4-deep'."
             )
 
-        # Strip keys controlled by moe-cache-tune or hitting draft VRAM accounting bug (#31911)
-        strip_keys = {
+        for k in (
             "moe-cache-mib",
             "moe-cache-cpu-share",
             "spec-type",
             "spec-draft-n-max",
+            "spec-draft-n-ubatch",
             "chat-template-kwargs",
-        }
-        for k in strip_keys:
+        ):
             merged.pop(k, None)
 
-        # Put `-m <path>` FIRST so moe-cache-tune.py line 554 (`-m` / `--model` check) always succeeds
         model_path = merged.pop("model")
         args = ["-m", model_path]
 
-        bool_flags = {
-            "kv-offload",
-            "mmproj-offload",
-            "reasoning-preserve",
-            "jinja",
-        }
+        bool_flags = {"kv-offload", "mmproj-offload", "reasoning-preserve", "jinja"}
         for k, v in merged.items():
             if k in bool_flags:
                 is_true = v.strip().lower() in ("true", "1", "on", "yes")
@@ -90,19 +111,33 @@
 
         sys.stdout.buffer.write(b"\0".join(a.encode("utf-8") for a in args) + b"\0")
       '';
+
+    # 4. Data-driven SDLC benchmark & config advisor (reads ./scripts/optimize-qwen4.py)
+    optimize-qwen4 = pkgs.writeScriptBin "optimize-qwen4" ''
+      #!${pkgs.python3}/bin/python3
+      ${builtins.readFile ./scripts/optimize-qwen4.py}
+    '';
   in {
+    packages.${system} = {
+      default = llama-cpp-cuda;
+      inherit moe-cache-tune ini-to-args optimize-qwen4;
+    };
     devShells.${system}.default = pkgs.mkShell {
-      packages = with pkgs; [
-        just
-        # huggingface-cli
-        python314Packages.huggingface-hub
-        llama-cpp-cuda
-        moe-cache-tune
-        ini-to-args
-        # llama-cpp-vulkan
-        vulkan-tools
-        clinfo
-      ];
+      packages =
+        [
+          llama-cpp-cuda
+          moe-cache-tune
+          ini-to-args
+          optimize-qwen4
+        ]
+        ++ (with pkgs; [
+          just
+          # huggingface-cli
+          python314Packages.huggingface-hub
+          # llama-cpp-vulkan
+          vulkan-tools
+          clinfo
+        ]);
 
       shellHook = ''
         echo "Llama-cpp dev environment loaded."

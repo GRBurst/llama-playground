@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "llama-cpp-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796906884,
+        "narHash": "sha256-iRduGRDAX/O26ivz4WHZtJ8yuRUPNfXuhEFP1ABaAeQ=",
+        "owner": "ggml-org",
+        "repo": "llama.cpp",
+        "rev": "b03a763b5bb0d967ca55f371fc2e671c30615855",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ggml-org",
+        "repo": "llama.cpp",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796541329,
@@ -18,6 +34,7 @@
     },
     "root": {
       "inputs": {
+        "llama-cpp-src": "llama-cpp-src",
         "nixpkgs": "nixpkgs"
       }
     }
