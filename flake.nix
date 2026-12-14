@@ -1,5 +1,5 @@
 {
-  description = "llama-cpp playground for Laptops";
+  description = "llama-cpp CUDA SDLC playground";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -131,7 +131,11 @@
           optimize-qwen4
         ]
         ++ (with pkgs; [
+          python3
           just
+          jq
+          curl
+          nvtop
           # huggingface-cli
           python314Packages.huggingface-hub
           # llama-cpp-vulkan
@@ -140,8 +144,8 @@
         ]);
 
       shellHook = ''
-        echo "Llama-cpp dev environment loaded."
-        echo "Verify Vulkan GPU acceleration with: vulkaninfo --summary"
+        echo "Llama-cpp CUDA SDLC dev environment loaded."
+        llama-server --version 2>/dev/null | head -n 2 || true
       '';
     };
   };

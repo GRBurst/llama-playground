@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
@@ -31,7 +30,7 @@ def wait_for_model(base_url, profile, timeout_s=180):
     try:
         http_json(f"{base_url}/models/load", {"model": profile}, timeout=30)
     except RuntimeError:
-        pass  # Already loaded or loading
+        pass
 
     deadline = time.time() + timeout_s
     last_status = "unknown"
@@ -49,6 +48,16 @@ def wait_for_model(base_url, profile, timeout_s=180):
                     )
         time.sleep(1.0)
     raise RuntimeError(f"Timed out loading [{profile}] (last status: {last_status})")
+
+
+def get_loaded_n_ctx(base_url, profile, fallback=229376):
+    try:
+        slots = http_json(f"{base_url}/slots?model={profile}", timeout=15)
+        if isinstance(slots, list) and slots and "n_ctx" in slots[0]:
+            return int(slots[0]["n_ctx"])
+    except Exception:
+        pass
+    return fallback
 
 
 def read_cpu_rapl_uj():
@@ -136,7 +145,6 @@ def measure_chars_per_token(base_url, profile, sample_text):
 
 
 def build_code_context(target_tokens, seed_tag, needle_code, chars_per_tok=2.34):
-    """Generates deterministic Rust-like code sized accurately to target_tokens."""
     target_chars = max(800, int(target_tokens * chars_per_tok))
     chunks = [f"// Benchmark Seed: {seed_tag}\n"]
     cur_len = len(chunks[0])
@@ -229,9 +237,9 @@ def main():
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=11545)
-    parser.add_argument("--profiles", default="qwen4-fast,qwen4-deep")
+    parser.add_argument("--profiles", default="qwen4,qwen4-fast,qwen4-deep")
     parser.add_argument("--contexts", default="4000,32000,96000")
-    parser.add_argument("--max-tokens", type=int, default=384)
+    parser.add_argument("--max-tokens", type=int, default=768)
     parser.add_argument("--out", default=".tune-cache/sdlc-audit.json")
     args = parser.parse_args()
 
@@ -246,15 +254,16 @@ def main():
     for profile in profiles:
         print(f"=== Loading [{profile}] ===")
         wait_for_model(base_url, profile)
+        n_ctx = get_loaded_n_ctx(base_url, profile)
         sample = build_code_context(500, "calib", "CALIB-0000", 2.34)
         cpt = measure_chars_per_token(base_url, profile, sample)
+        print(f"  Loaded n_ctx={n_ctx} | Calibrated ratio={cpt:.2f} chars/token")
 
         for ctx in contexts:
-            safe_ctx = min(ctx, 258000 - args.max_tokens)
+            safe_ctx = min(ctx, max(1024, n_ctx - args.max_tokens - 1024))
             seed = f"{profile}-{safe_ctx}-{int(time.time())}"
             needle = f"NIX-AUDIT-{safe_ctx}-9472"
             code = build_code_context(safe_ctx, seed, needle, chars_per_tok=cpt)
-
             sys_msg = {
                 "role": "system",
                 "content": "You are a concise senior Rust and NixOS engineer.",
@@ -268,14 +277,12 @@ def main():
                 ),
             }
 
-            # Pass A: Cold Prefill + Needle Recall
             r_cold = run_chat(base_url, profile, [sys_msg, user_msg_1], args.max_tokens)
             r_cold["profile"] = profile
-            r_cold["phase"] = f"cold-{ctx // 1000}k"
+            r_cold["phase"] = f"cold-{safe_ctx // 1000}k"
             r_cold["needle_ok"] = needle in r_cold["text"]
             results.append(r_cold)
 
-            # Pass B: Multi-turn append (simulates coding agent adding a 2nd turn)
             messages_turn2 = [
                 sys_msg,
                 user_msg_1,
@@ -290,19 +297,19 @@ def main():
             ]
             r_warm = run_chat(base_url, profile, messages_turn2, args.max_tokens)
             r_warm["profile"] = profile
-            r_warm["phase"] = f"warm-turn2-{ctx // 1000}k"
+            r_warm["phase"] = f"warm-turn2-{safe_ctx // 1000}k"
             r_warm["needle_ok"] = None
             results.append(r_warm)
 
             print(
-                f"  [{profile}] {r_cold['phase']:<12} | tok={r_cold['prompt_tok']:>6} | "
+                f"  [{profile}] {r_cold['phase']:<14} | tok={r_cold['prompt_tok']:>6} | "
                 f"pp={r_cold['pp_tps']:>6.1f} t/s | tg={r_cold['tg_tps']:>5.1f} t/s | "
                 f"TTFT={r_cold['ttft_ms']:>6} ms | VRAM={r_cold['vram_mib']:>5} MiB | "
                 f"needle={'PASS' if r_cold['needle_ok'] else 'FAIL'}"
             )
             hit_pct = (r_warm["cached_tok"] / max(1, r_warm["prompt_tok"])) * 100.0
             print(
-                f"  [{profile}] {r_warm['phase']:<12} | hit={hit_pct:>5.1f}% ({r_warm['cached_tok']:>6}/{r_warm['prompt_tok']:<6}) | "
+                f"  [{profile}] {r_warm['phase']:<14} | hit={hit_pct:>5.1f}% ({r_warm['cached_tok']:>6}/{r_warm['prompt_tok']:<6}) | "
                 f"TTFT={r_warm['ttft_ms']:>6} ms | tg={r_warm['tg_tps']:>5.1f} t/s | "
                 f"J/tok={r_warm['j_per_tok']:>4.2f} | MTP={r_warm['mtp_pct']:>4.1f}%"
             )
@@ -332,26 +339,15 @@ def main():
         print(
             f"- [{profile}]: Peak VRAM = {max_vram} MiB ({free_vram} MiB free) | "
             f"Avg Turn-2 Cache Hit = {avg_hit:.1f}% | Needle Recall = {needle_pass}/{len(cold_runs)} | "
-            f"Decode Drop ({contexts[0]//1000}k->{contexts[-1]//1000}k) = {tg_drop:+.1f} t/s"
+            f"Decode Delta = {tg_drop:+.1f} t/s"
         )
-        if free_vram < 350:
+        if free_vram < 450:
             print(
-                "    -> WARNING: Very tight VRAM (<350 MiB free). Lower `moe-cache-mib` by 512 MiB or lower `ubatch-size`."
-            )
-        elif free_vram > 1100 and "deep" in profile:
-            print(
-                f"    -> OPPORTUNITY: {free_vram} MiB free VRAM. You can raise `moe-cache-mib` by ~{free_vram - 650} MiB."
+                "    -> WARNING: Tight VMM margin (<450 MiB free). Lower `ctx-size` or `moe-cache-mib` slightly."
             )
         if avg_hit < 75.0:
             print(
-                "    -> CACHE TUNING: Turn-2 hit rate <75%. Lower `ubatch-size` (e.g. 2048 -> 1024) or raise `ctx-checkpoints` (16 -> 32)."
-            )
-        if (
-            len(cold_runs) > 1
-            and cold_runs[-1]["tg_tps"] < 0.70 * cold_runs[0]["tg_tps"]
-        ):
-            print(
-                "    -> LONG-CTX CHECK: >30% decode drop at long context. Verify `llama-server --version` is >= b13045 (PR #33682)."
+                "    -> CACHE TUNING: Turn-2 hit rate <75%. Lower `ubatch-size` or raise `ctx-checkpoints`."
             )
 
     print(f"\nFull raw JSON saved to {args.out}")
