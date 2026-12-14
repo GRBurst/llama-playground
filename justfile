@@ -26,22 +26,27 @@ serve-tail:
 fetch-qwen4-iq4xs:
   hf download unsloth/Qwen4-35B-A3B-GGUF \
     --include "*UD-IQ4_XS/*" \
-    --local-dir .models
+    --local-dir ./.models/Qwen4-35B-A3B-GGUF
 
 fetch-qwen4-q4xl:
   hf download unsloth/Qwen4-35B-A3B-GGUF \
     --include "UD-Q4_K_XL/*" \
-    --local-dir .models
+    --local-dir ./.models/Qwen4-35B-A3B-GGUF
 
 fetch-qwen4-mmproj:
   hf download unsloth/Qwen4-35B-A3B-GGUF \
     --include "mmproj-BF16.gguf" \
-    --local-dir .models
+    --local-dir ./.models/Qwen4-35B-A3B-GGUF
+
+fetch-qwen4-q8_0-engrams:
+  hf download unsloth/Qwen4-35B-A3B-GGUF \
+    --include "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file" \
+    --local-dir ./.models/Qwen4-35B-A3B-GGUF
 
 fetch-qwen4:
   hf download unsloth/Qwen4-35B-A3B-GGUF \
     --include "UD-IQ4_XS/*" "UD-Q4_K_XL/*" "mmproj-BF16.gguf" \
-    --local-dir .models
+    --local-dir ./.models/Qwen4-35B-A3B-GGUF
 
 ##############################
 ### Tuning snippets
